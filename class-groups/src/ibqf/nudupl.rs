@@ -56,11 +56,24 @@ where
     }
 
     /// Variable time equivalent of [Ibqf::nudupl].
+    ///
+    /// ### Fallback to the constant-time routine
+    /// When the variable-time computation returns an error, this function computes the result
+    /// with the constant-time [Ibqf::nudupl] instead. It does not panic on such an error.
+    ///
+    /// One such case (issue 708): for `self` $= (a, b, c)$, the partial extended GCD is called
+    /// with two values whose gcd is $\gcd(a / \gcd(a, b), c)$. When that gcd has at least as many
+    /// bits as the reduction bound, the partial extended GCD cannot reduce its values below the
+    /// bound and returns an error. A reduced form $(a, b, 2a)$ with $\gcd(a, b) = 1$ is an
+    /// example.
+    ///
+    /// ### Panics
+    /// The fallback panics where [Ibqf::nudupl] panics. The variable-time computation itself can
+    /// still panic at an `unwrap` or `expect` that assumes `self` is a valid reduced form.
     pub fn nudupl_vartime(&self) -> Self {
         self.nudupl_unreduced_vartime()
-            .expect("can double form")
-            .reduce_vartime()
-            .expect("can reduce a doubled form")
+            .and_then(|form| form.reduce_vartime())
+            .unwrap_or_else(|_| self.nudupl())
     }
 
     /// Unreduced core of [Ibqf::nudupl].
@@ -233,7 +246,7 @@ where
         // Note: we have to account for the spread of the partial xgcd vartime output bit size.
         let threshold =
             self.discriminant_bits.div_ceil(4) + PARTIAL_XGCD_VARTIME_OUTPUT_BITSIZE_SPREAD / 2;
-        let (matrix, Bx, By) = math::partial_xgcd_vartime(Bx, *By, threshold);
+        let (matrix, Bx, By) = math::partial_xgcd_vartime(Bx, *By, threshold)?;
         let (m00, m01, m10, m11) = matrix;
 
         // Multiply the adj(matrix) with [ Ax; Ay ] and [ Dx; Dy ]

@@ -133,12 +133,14 @@ pub fn int_xgcd_vartime<const LIMBS: usize>(
 }
 
 /// The subroutine used by `xgcd`-esque operations.
+///
+/// Returns an error when the Euclidean step is needed and `b` is zero.
 #[inline]
 fn xgcd_subroutine<const LIMBS: usize, const MATRIX_LIMBS: usize>(
     a: &mut Uint<LIMBS>,
     b: &mut Uint<LIMBS>,
     state_matrix: &mut Matrix<MATRIX_LIMBS>,
-) {
+) -> Result<(), Error> {
     debug_assert!(a >= b);
     let m = Matrix::from(a, b);
     if m == Matrix::IDENTITY {
@@ -146,9 +148,14 @@ fn xgcd_subroutine<const LIMBS: usize, const MATRIX_LIMBS: usize>(
         // the factor is very large. We do a regular Euclidean step, which
         // will make a lot of progress since `q` will be large.
 
-        // safe to unwrap; b is non-zero by loop invariant.
+        // `b` can be zero here: the loop of [`xgcd_vartime`] tests `b != 0`, but the loop of
+        // [`partial_xgcd_vartime`] tests the size of `a` only, and reaches `(gcd, 0)` whenever
+        // the gcd of its inputs has at least `reduction_bits_bound` bits.
+        let b_nz = CtOption::from(b.to_nz())
+            .into_option()
+            .ok_or_else(|| Error::from(ErrorKind::InternalError))?;
         let q;
-        (q, *a) = a.div_rem_vartime(&b.to_nz().unwrap());
+        (q, *a) = a.div_rem_vartime(&b_nz);
         mem::swap(a, b);
 
         state_matrix.left_mul_upper_triangular(q);
@@ -157,6 +164,8 @@ fn xgcd_subroutine<const LIMBS: usize, const MATRIX_LIMBS: usize>(
         m.apply(a, b);
         m.mul(state_matrix);
     }
+
+    Ok(())
 }
 
 /// Given an `xgcd` state matrix such that `matrix * (a, b) = (gcd, 0)`, extract the Bézout
@@ -224,6 +233,7 @@ pub fn xgcd_vartime<const LIMBS: usize>(
 
     while b != Uint::ZERO {
         xgcd_subroutine(&mut a, &mut b, &mut state_matrix)
+            .expect("b is non-zero by the loop condition");
     }
 
     let gcd = a.to_nz().expect("gcd of a non-zero element is non-zero");
@@ -254,17 +264,23 @@ pub(crate) const PARTIAL_XGCD_VARTIME_OUTPUT_BITSIZE_SPREAD: u32 = 32;
 /// 4. `det(M) = 1`.
 ///
 /// This implementation is an adaptation of [xgcd_vartime].
+///
+/// Returns an error when `gcd(a, b)` has at least `reduction_bits_bound` bits: `a` cannot be
+/// reduced below the bound in that case.
 #[inline]
-#[must_use]
+#[allow(clippy::type_complexity)]
 pub fn partial_xgcd_vartime<const LIMBS: usize>(
     mut a: Uint<LIMBS>,
     mut b: Uint<LIMBS>,
     reduction_bits_bound: u32,
-) -> (
-    (Uint<LIMBS>, Uint<LIMBS>, Uint<LIMBS>, Uint<LIMBS>),
-    Uint<LIMBS>,
-    Uint<LIMBS>,
-) {
+) -> Result<
+    (
+        (Uint<LIMBS>, Uint<LIMBS>, Uint<LIMBS>, Uint<LIMBS>),
+        Uint<LIMBS>,
+        Uint<LIMBS>,
+    ),
+    Error,
+> {
     let mut state = Matrix::IDENTITY;
 
     if a < b {
@@ -273,7 +289,7 @@ pub fn partial_xgcd_vartime<const LIMBS: usize>(
     }
 
     while a.bits_vartime() >= reduction_bits_bound {
-        xgcd_subroutine(&mut a, &mut b, &mut state);
+        xgcd_subroutine(&mut a, &mut b, &mut state)?;
     }
 
     if !state.has_positive_determinant() {
@@ -285,7 +301,7 @@ pub fn partial_xgcd_vartime<const LIMBS: usize>(
     let (abs_adjoint, all_values_are_non_negative) = state.adjoint();
     debug_assert!(all_values_are_non_negative);
 
-    (abs_adjoint, a, b)
+    Ok((abs_adjoint, a, b))
 }
 
 /// Given `a`, `b` and `m`, compute `a * b % m`, contained in interval `[0, m)`.
@@ -664,7 +680,7 @@ mod tests {
     ) where
         Uint<LIMBS>: ConcatMixed<Uint<LIMBS>, MixedOutput = Uint<DOUBLE>>,
     {
-        let (m, partial_a, partial_b) = partial_xgcd_vartime(a, b, reduction_bound);
+        let (m, partial_a, partial_b) = partial_xgcd_vartime(a, b, reduction_bound).unwrap();
 
         // Test requirement 1:
         // the partials still have the same gcd as the full values.
