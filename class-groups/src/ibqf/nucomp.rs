@@ -381,7 +381,7 @@ where
             .ok_or_else(|| Error::from(ErrorKind::InternalError))?;
 
         // a1 * U + a2 * V = F = gcd(a1, a2);
-        let (F, U, V, a1_div_F, a2_div_F) = math::xgcd_vartime(a1, *a2);
+        let (F, U, V, a1_div_F, a2_div_F) = math::xgcd_vartime(a1, *a2)?;
         // [ Ax; Ay ] = [ gcd(a1, a2, g); 0 ]
         let (Ax, Bx, By, Cy) = if F == NonZero::ONE || s.rem_uint_vartime(&F) == Int::ZERO {
             (F, m.concatenating_mul(&V), a1_div_F, a2_div_F)

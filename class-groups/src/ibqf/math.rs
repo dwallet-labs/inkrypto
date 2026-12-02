@@ -110,26 +110,32 @@ pub fn half_int_xgcd_vartime<const LIMBS: usize>(
 /// Variation to [xgcd_vartime] that accepts `b` to be an [Int].
 ///
 /// Executes in variable time w.r.t. both `a` and `b`.
+///
+/// Returns an error only when [xgcd_vartime] returns one, which does not happen in practice; the
+/// error is passed up rather than unwrapped.
 #[inline]
-#[must_use]
+#[allow(clippy::type_complexity)]
 pub fn int_xgcd_vartime<const LIMBS: usize>(
     a: NonZero<Uint<LIMBS>>,
     b: Int<LIMBS>,
-) -> (
-    NonZero<Uint<LIMBS>>,
-    Int<LIMBS>,
-    Int<LIMBS>,
-    NonZero<Uint<LIMBS>>,
-    Int<LIMBS>,
-) {
+) -> Result<
+    (
+        NonZero<Uint<LIMBS>>,
+        Int<LIMBS>,
+        Int<LIMBS>,
+        NonZero<Uint<LIMBS>>,
+        Int<LIMBS>,
+    ),
+    Error,
+> {
     let (b_abs, b_sgn) = b.abs_sign();
-    let (gcd_a_b, u, mut v, a_div_gcd, abs_b_div_gcd) = xgcd_vartime(a, b_abs);
+    let (gcd_a_b, u, mut v, a_div_gcd, abs_b_div_gcd) = xgcd_vartime(a, b_abs)?;
 
     // Account for the fact that `b` might have been negative.
     v = *v.as_uint().wrapping_neg_if(b_sgn).as_int();
     let b_div_gcd = *abs_b_div_gcd.wrapping_neg_if(b_sgn).as_int();
 
-    (gcd_a_b, u, v, a_div_gcd, b_div_gcd)
+    Ok((gcd_a_b, u, v, a_div_gcd, b_div_gcd))
 }
 
 /// The subroutine used by `xgcd`-esque operations.
@@ -211,18 +217,27 @@ fn quotients_from_matrix<const LIMBS: usize>(matrix: &Matrix<LIMBS>) -> (Uint<LI
 ///
 /// See also `mpn_gcdext_lehmer_n` in GMP.
 /// <https://gmplib.org/repo/gmp-6.1/file/tip/mpn/generic/gcdext_lehmer.c#l146>
+///
+/// # Errors
+///
+/// Returns an error only when the subroutine of the loop returns one, which it does when `b` is
+/// zero. The loop tests `b != 0` before every pass, so this does not happen in practice; the
+/// error is passed up rather than unwrapped.
 #[inline]
-#[must_use]
+#[allow(clippy::type_complexity)]
 pub fn xgcd_vartime<const LIMBS: usize>(
     a: NonZero<Uint<LIMBS>>,
     mut b: Uint<LIMBS>,
-) -> (
-    NonZero<Uint<LIMBS>>,
-    Int<LIMBS>,
-    Int<LIMBS>,
-    NonZero<Uint<LIMBS>>,
-    Uint<LIMBS>,
-) {
+) -> Result<
+    (
+        NonZero<Uint<LIMBS>>,
+        Int<LIMBS>,
+        Int<LIMBS>,
+        NonZero<Uint<LIMBS>>,
+        Uint<LIMBS>,
+    ),
+    Error,
+> {
     let mut a = *a;
     let mut state_matrix = Matrix::IDENTITY;
 
@@ -232,8 +247,7 @@ pub fn xgcd_vartime<const LIMBS: usize>(
     }
 
     while b != Uint::ZERO {
-        xgcd_subroutine(&mut a, &mut b, &mut state_matrix)
-            .expect("b is non-zero by the loop condition");
+        xgcd_subroutine(&mut a, &mut b, &mut state_matrix)?;
     }
 
     let gcd = a.to_nz().expect("gcd of a non-zero element is non-zero");
@@ -243,7 +257,7 @@ pub fn xgcd_vartime<const LIMBS: usize>(
         .to_nz()
         .expect("proper division of a non-zero element yields a non-zero element");
 
-    (gcd, x, y, a_div_gcd, b_div_gcd)
+    Ok((gcd, x, y, a_div_gcd, b_div_gcd))
 }
 
 /// The values returned by [`partial_xgcd_vartime`] do not always have a bit size exactly equal to
@@ -569,7 +583,7 @@ mod tests {
     where
         Uint<LIMBS>: ConcatMixed<Uint<LIMBS>, MixedOutput = Uint<DOUBLE>>,
     {
-        let (g, x, y, a_div_gcd, b_div_gcd) = xgcd_vartime(a.to_nz().unwrap(), b);
+        let (g, x, y, a_div_gcd, b_div_gcd) = xgcd_vartime(a.to_nz().unwrap(), b).unwrap();
 
         // Test correct gcd value
         assert_eq!(*g, a.gcd_uint(&b));
@@ -621,7 +635,7 @@ mod tests {
     where
         Uint<LIMBS>: ConcatMixed<Uint<LIMBS>, MixedOutput = Uint<DOUBLE>>,
     {
-        let (g, x, y, a_div_gcd, b_div_gcd) = int_xgcd_vartime(a.to_nz().unwrap(), b);
+        let (g, x, y, a_div_gcd, b_div_gcd) = int_xgcd_vartime(a.to_nz().unwrap(), b).unwrap();
 
         // Test correct gcd value
         assert_eq!(*g, a.gcd(&b));

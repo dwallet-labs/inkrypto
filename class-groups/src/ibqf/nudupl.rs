@@ -214,7 +214,7 @@ where
         let b = self.b.resize::<HALF>();
         let c = self.c.as_uint().to_nz().unwrap();
 
-        let (gcd_a_b, U, V, a_div_gcd, b_div_gcd) = math::int_xgcd_vartime(a, b);
+        let (gcd_a_b, U, V, a_div_gcd, b_div_gcd) = math::int_xgcd_vartime(a, b)?;
 
         // [ Ax; Ay ] = [ gcd(a,b); 0 ]
         let Ax = gcd_a_b;
