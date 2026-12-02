@@ -102,23 +102,13 @@ where
 
     /// Variable time equivalent of [Ibqf::nucomp].
     ///
-    /// ### Fallback to the constant-time routine
-    /// When the variable-time computation returns an error, this function computes the result
-    /// with the constant-time [Ibqf::nucomp] instead. It does not panic on such an error.
-    ///
-    /// One such case (issue 708): the two values $B_x$ and $B_y$ passed to the partial extended
-    /// GCD share a gcd that has at least as many bits as the reduction bound. The partial extended
-    /// GCD then cannot reduce its values below the bound and returns an error. Composing a reduced
-    /// form $(a, b, 2a)$ with $\gcd(a, b) = 1$ with itself is an example.
-    ///
     /// ### Panics
-    /// The fallback panics where [Ibqf::nucomp] panics, for example if `self` and `rhs` do not
-    /// have the same discriminant. The variable-time computation itself can still panic at an
-    /// `unwrap` or `expect` that assumes `self` and `rhs` are valid reduced forms.
+    /// May panic if `self` and `rhs` do not have the same discriminant
     pub fn nucomp_vartime(&self, rhs: Self) -> Self {
         self.nucomp_unreduced_vartime(rhs)
-            .and_then(|form| form.reduce_vartime())
-            .unwrap_or_else(|_| self.nucomp(rhs))
+            .expect("can compose forms")
+            .reduce_vartime()
+            .expect("can reduce composed forms")
     }
 
     /// Non-reduced core for [Ibqf::nucomp].
@@ -381,7 +371,7 @@ where
             .ok_or_else(|| Error::from(ErrorKind::InternalError))?;
 
         // a1 * U + a2 * V = F = gcd(a1, a2);
-        let (F, U, V, a1_div_F, a2_div_F) = math::xgcd_vartime(a1, *a2)?;
+        let (F, U, V, a1_div_F, a2_div_F) = math::xgcd_vartime(a1, *a2);
         // [ Ax; Ay ] = [ gcd(a1, a2, g); 0 ]
         let (Ax, Bx, By, Cy) = if F == NonZero::ONE || s.rem_uint_vartime(&F) == Int::ZERO {
             (F, m.concatenating_mul(&V), a1_div_F, a2_div_F)
@@ -419,7 +409,7 @@ where
             + PARTIAL_XGCD_VARTIME_OUTPUT_BITSIZE_SPREAD / 2;
 
         let (_, Bx) = Bx.div_rem_floor_full_vartime(&By);
-        let ((.., m10, m11), Bx, new_By) = math::partial_xgcd_vartime(Bx, *By, threshold)?;
+        let ((.., m10, m11), Bx, new_By) = math::partial_xgcd_vartime(Bx, *By, threshold);
 
         // Update Ax and Ay
         let (Ax, Ay) = (
