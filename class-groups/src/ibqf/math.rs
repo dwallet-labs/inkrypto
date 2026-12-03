@@ -253,6 +253,10 @@ pub(crate) const PARTIAL_XGCD_VARTIME_OUTPUT_BITSIZE_SPREAD: u32 = 32;
 /// 3. `M * (a', b') = (a, b)`, and
 /// 4. `det(M) = 1`.
 ///
+/// Exception to guarantee 2: when $\gcd(a, b)$ has at least `reduction_bits_bound` bits, the loop
+/// stops at $(\gcd(a, b), 0)$. The two returned values are then $\gcd(a, b)$ and $0$, and
+/// $\gcd(a, b)$ stays at or over the bound.
+///
 /// This implementation is an adaptation of [xgcd_vartime].
 #[inline]
 #[must_use]
@@ -272,7 +276,7 @@ pub fn partial_xgcd_vartime<const LIMBS: usize>(
         state.swap_rows();
     }
 
-    while a.bits_vartime() >= reduction_bits_bound {
+    while a.bits_vartime() >= reduction_bits_bound && b != Uint::ZERO {
         xgcd_subroutine(&mut a, &mut b, &mut state);
     }
 

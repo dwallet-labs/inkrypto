@@ -587,14 +587,64 @@ where
 
 #[cfg(test)]
 mod tests {
-    use crypto_bigint::U128;
+    use crypto_bigint::{I2048, U1024, U128, U2048};
 
     use group::GroupElement;
 
     use crate::discriminant::Discriminant;
+    use crate::encryption_key;
+    use crate::encryption_key::public_parameters::Instantiate;
     use crate::equivalence_class::PublicParameters;
     use crate::ibqf::Ibqf;
+    use crate::setup::get_setup_parameters_secp256k1;
     use crate::{CompactIbqf, EquivalenceClass};
+
+    /// The 128-bit exponent of issue 708.
+    const ISSUE_708_CHALLENGE: U128 = U128::from_be_hex("C3A5C85C97CB3127B492B66FBE98F273");
+
+    /// The form $(a, b, 2a)$ of issue 708 for the secp256k1 setup parameters.
+    ///
+    /// It has the right discriminant, is primitive and is reduced, so [`EquivalenceClass::new`]
+    /// accepts it. Here $\gcd(a, b) = 1$ and $c = 2a$, so doubling it calls
+    /// `partial_xgcd_vartime(0, a, threshold)`, where $a$ has 929 bits and the threshold is 481.
+    ///
+    /// The form is decoded the way a form arrives from another party: BCS bytes to a
+    /// [`CompactIbqf`], then [`EquivalenceClass::new`].
+    fn get_issue_708_secp256k1_form() -> EquivalenceClass<{ U2048::LIMBS }> {
+        let a = U1024::from_be_hex(concat![
+            "00000000000000000000000150CC7DEF25B826C79ADD447DE67FB033985B28F4",
+            "4162AC0664B5B0574DDDEB3F89F7FA6E58D3B9595CB9956C5BF2DBE925545DCD",
+            "50E75AB69F45CE1D7E3ADBDC7C2DCA2D36949D95AAEE24FFC1ECF72D1DDEE79D",
+            "1C5B2A803943C0EB3989B347C97223B48CCE0110353E93AE0273EF5D925F90A0"
+        ]);
+        let b = U1024::from_be_hex(concat![
+            "000000000000000000000000D281F73FD3903FD596E62B442BB8E8573D70F2F1",
+            "1C9F2C8F433AE278E8A90BA7430309272AC69D7E7776FD94CDC2B65B642AE45D",
+            "E8A605F59545D976A4697B6B2FD0FEA1C1C32170AE1FF653A1948E6791B1DB04",
+            "57DB4EA8680D2C56A0E83C7D37C3B549687991ACFAD6BFCEBF584FFFB4916EF1"
+        ]);
+
+        // The compact encoding holds $b$ in the upper half and $a$ in the lower half.
+        let compact_value: U2048 = a.concat(&b);
+        let wire = bcs::to_bytes(&compact_value).unwrap();
+        let compact: CompactIbqf<{ U2048::LIMBS }> = bcs::from_bytes(&wire).unwrap();
+
+        let setup_parameters = get_setup_parameters_secp256k1();
+        let form = EquivalenceClass::new(
+            compact,
+            setup_parameters.equivalence_class_public_parameters(),
+        )
+        .unwrap();
+
+        // The decoded form is $(a, b, 2a)$.
+        let a: I2048 = *a.resize::<{ U2048::LIMBS }>().as_int();
+        let b: I2048 = *b.resize::<{ U2048::LIMBS }>().as_int();
+        assert_eq!(form.representative().a().get(), a);
+        assert_eq!(*form.representative().b(), b);
+        assert_eq!(form.representative().c().get(), a.shl_vartime(1));
+
+        form
+    }
 
     #[test]
     fn test_ec_new() {
@@ -616,5 +666,74 @@ mod tests {
         let representative = *ec.unwrap().representative();
         let target = Ibqf::from_64(49, 5, 17207);
         assert_eq!(representative, target);
+    }
+
+    /// The honest control for the tests of issue 708: the generator $h$ of the secp256k1 setup
+    /// parameters goes through the same calls.
+    #[test]
+    fn test_issue_708_control_generator_vartime_equals_constant_time() {
+        let setup_parameters = get_setup_parameters_secp256k1();
+        let public_parameters = setup_parameters.equivalence_class_public_parameters();
+        let h = setup_parameters.h;
+
+        let double = h.double(public_parameters);
+        assert_eq!(h.double_vartime(public_parameters), double);
+        assert_eq!(h.add_vartime(&h, public_parameters), double);
+        assert_eq!(h.add_constant_time(&h, public_parameters), double);
+        assert_eq!(
+            h.pow_bounded_vartime(&ISSUE_708_CHALLENGE, U128::BITS),
+            h.pow_bounded(&ISSUE_708_CHALLENGE, U128::BITS)
+        );
+    }
+
+    /// Regression test for issue 708: `double_vartime` of a form that [`EquivalenceClass::new`]
+    /// accepts must not panic, and must equal the constant-time `double`.
+    #[test]
+    fn test_issue_708_double_vartime_equals_double() {
+        let setup_parameters = get_setup_parameters_secp256k1();
+        let public_parameters = setup_parameters.equivalence_class_public_parameters();
+        let form = get_issue_708_secp256k1_form();
+
+        assert_eq!(
+            form.double_vartime(public_parameters),
+            form.double(public_parameters)
+        );
+    }
+
+    /// Regression test for issue 708: `add_vartime` of a form that [`EquivalenceClass::new`]
+    /// accepts with itself must not panic, and must equal the constant-time addition and the
+    /// constant-time `double`.
+    #[test]
+    fn test_issue_708_add_vartime_with_self_equals_add_constant_time() {
+        let setup_parameters = get_setup_parameters_secp256k1();
+        let public_parameters = setup_parameters.equivalence_class_public_parameters();
+        let form = get_issue_708_secp256k1_form();
+
+        let sum = form.add_constant_time(&form, public_parameters);
+        assert_eq!(sum, form.double(public_parameters));
+        assert_eq!(form.add_vartime(&form, public_parameters), sum);
+    }
+
+    /// Regression test for issue 708: `pow_bounded_vartime` of a form that
+    /// [`EquivalenceClass::new`] accepts must not panic, and must equal the constant-time
+    /// `pow_bounded` with the same exponent.
+    #[test]
+    fn test_issue_708_pow_bounded_vartime_equals_pow_bounded() {
+        let form = get_issue_708_secp256k1_form();
+
+        assert_eq!(
+            form.pow_bounded_vartime(&ISSUE_708_CHALLENGE, U128::BITS),
+            form.pow_bounded(&ISSUE_708_CHALLENGE, U128::BITS)
+        );
+    }
+
+    /// Regression test for issue 708: building the encryption key public parameters from a form
+    /// that [`EquivalenceClass::new`] accepts must not panic. An error is an acceptable outcome.
+    #[test]
+    fn test_issue_708_encryption_key_public_parameters_new_does_not_panic() {
+        let setup_parameters = get_setup_parameters_secp256k1();
+        let form = get_issue_708_secp256k1_form();
+
+        let _ = encryption_key::PublicParameters::new(setup_parameters, form);
     }
 }
